@@ -40,6 +40,10 @@ export const authConfig = {
         "/i/",
         "/v1/",
         "/r/",
+        // Records verify (WP4.14): the owner's phone scans `/v/<token>` and posts `/v/<token>/complete`.
+        "/v/",
+        // Second-owner (delegation) ceremony (WP4.15): `/d/<token>`, `/complete` and `/status`.
+        "/d/",
         "/pay/",
         "/booking/",
         "/profiles/",
