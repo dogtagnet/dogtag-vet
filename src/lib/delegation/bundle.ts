@@ -1,4 +1,5 @@
-import {buildRedactedExportPayload, type ExportedArtifactRow} from "@/lib/tags/exportFlow";
+import {OWNER_DOC_NUMBER_KEY_PATH} from "@/lib/mint/identityLeaves";
+import {buildRedactedExportPayload, recomputeLeafHash, type ExportedArtifactRow} from "@/lib/tags/exportFlow";
 
 /**
  * `DelegationCoOwnerBundle` (`specs/vet-public-api.yaml`) - public data only, handed to a newly-
@@ -7,12 +8,17 @@ import {buildRedactedExportPayload, type ExportedArtifactRow} from "@/lib/tags/e
  * `[protocolVersion, dogTagIdField, root, disclosed, obfuscatedLeafHashes, reservedLeafHashes,
  * delegationLeaves, issuerClone, chainId, petName, clinicName]`, plus optional `dogTagIdDec`.
  *
- * Reuses `buildRedactedExportPayload` (the SAME function `/e/:token` exports through) with an
- * EMPTY mask - this ceremony discloses the tag's current custody state exactly as this clinic
- * holds it (whatever was already masked stays masked, per `obfuscatedLeafHashes` already on the
- * artifact), never an additional staff-chosen mask of its own - so this bundle self-checks with
- * the identical `verifyRedactedArtifact` recompute the export ceremony already trusts, rather than
- * a second, independently-maintained assembly of the same fields.
+ * Reuses `buildRedactedExportPayload` (the SAME function `/e/:token` exports through) - this
+ * ceremony discloses the tag's current custody state exactly as this clinic holds it (whatever
+ * was already masked stays masked, per `obfuscatedLeafHashes` already on the artifact) - so this
+ * bundle self-checks with the identical `verifyRedactedArtifact` recompute the export ceremony
+ * already trusts, rather than a second, independently-maintained assembly of the same fields.
+ *
+ * ONE leaf is always hidden, whatever the custody copy discloses: the first owner's ID document
+ * number (`owner.identity.docNumber`, owner's decision of 16 December 2026). A second owner may
+ * read the first owner's name and country, never the number: its hash stands among
+ * `obfuscatedLeafHashes`, its value and salt never leave this server. If the custody copy hides
+ * it already, its hash is held once, not twice.
  */
 export interface DelegationCoOwnerBundle {
   protocolVersion: string;
@@ -43,7 +49,13 @@ export function buildDelegationCoOwnerBundle(
     clinicName: string;
   },
 ): BuildBundleResult {
-  const exported = buildRedactedExportPayload(artifact, []);
+  // A custody copy that hides the number already holds its hash in `obfuscatedLeafHashes`; a leaf
+  // that is somehow in both places is dropped rather than hashed in a second time.
+  const alreadyHidden = new Set(artifact.obfuscatedLeafHashes.map((h) => h.toLowerCase()));
+  const leaves = artifact.leaves.filter(
+    (l) => !(l.keyPath === OWNER_DOC_NUMBER_KEY_PATH && alreadyHidden.has(recomputeLeafHash(l).toLowerCase())),
+  );
+  const exported = buildRedactedExportPayload({...artifact, leaves}, [OWNER_DOC_NUMBER_KEY_PATH]);
   if (!exported.ok) return {ok: false};
 
   return {

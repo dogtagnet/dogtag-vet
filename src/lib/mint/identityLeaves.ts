@@ -10,10 +10,14 @@ import type {IdentityLeaf, OwnerIdentity} from "@/lib/models/MintSession";
  * high-entropy attester salt (dossier finding V11, normative), so the salt is exactly what stands
  * between "the vet attested this owner's identity" and "anyone who sees the tree can guess it".
  */
+/** The key path of the owner's ID document number leaf - the one leaf a second owner must never
+ * read (`src/lib/delegation/bundle.ts`). Named here, the one place that names the identity leaves. */
+export const OWNER_DOC_NUMBER_KEY_PATH = "owner.identity.docNumber";
+
 const KEY_PATH_BY_FIELD: Record<keyof OwnerIdentity, string> = {
   name: "owner.identity.fullName",
   countryOfIdentification: "owner.identity.country",
-  identification: "owner.identity.docNumber",
+  identification: OWNER_DOC_NUMBER_KEY_PATH,
 };
 
 export function buildIdentityLeaves(ownerIdentity: OwnerIdentity): IdentityLeaf[] {
