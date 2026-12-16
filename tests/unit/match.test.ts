@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {matchTransfers, type ObservedTransfer, type OpenRail} from "@/lib/payments/match";
+import {matchTransfers, transferKey, type ObservedTransfer, type OpenRail} from "@/lib/payments/match";
 
 const RECEIVING = "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 const TOKEN = "0xBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
@@ -101,5 +101,34 @@ describe("matchTransfers", () => {
     );
     expect(matches).toHaveLength(1);
     expect(matches[0]?.paymentId).toBe("pay-b");
+  });
+});
+
+describe("matchTransfers - a rail is open only from the block it was made at", () => {
+  it("never matches a transfer in the rail's own block or before it, and matches one in a later block", () => {
+    const r = rail({openedAtBlock: 100});
+    expect(matchTransfers([transfer({blockNumber: 99})], [r], 200, 1)).toHaveLength(0);
+    expect(matchTransfers([transfer({blockNumber: 100})], [r], 200, 1)).toHaveLength(0);
+    expect(matchTransfers([transfer({blockNumber: 101})], [r], 200, 1)).toHaveLength(1);
+  });
+
+  it("a later block still needs the same number of confirmations", () => {
+    const r = rail({openedAtBlock: 100});
+    expect(matchTransfers([transfer({blockNumber: 101})], [r], 102, 3)).toHaveLength(0); // 2 confirmations
+    expect(matchTransfers([transfer({blockNumber: 101})], [r], 103, 3)).toHaveLength(1); // 3 confirmations
+  });
+
+  it("an unstamped rail (node unreachable when it was made) matches nothing until the watcher stamps it", () => {
+    expect(matchTransfers([transfer({blockNumber: 500})], [rail({openedAtBlock: null})], 600, 1)).toHaveLength(0);
+  });
+
+  it("a rail made before the rule shipped (no mark at all) matches as it always did", () => {
+    expect(matchTransfers([transfer({blockNumber: 1})], [rail()], 600, 1)).toHaveLength(1);
+  });
+
+  it("transferKey tells two logs of one transaction apart", () => {
+    expect(transferKey({txHash: "0xAB", logIndex: 1})).not.toBe(transferKey({txHash: "0xab", logIndex: 2}));
+    expect(transferKey({txHash: "0xAB", logIndex: 1})).toBe(transferKey({txHash: "0xab", logIndex: 1}));
+    expect(transferKey({txHash: "0xab"})).toBe("0xab:native");
   });
 });

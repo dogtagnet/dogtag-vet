@@ -5,6 +5,8 @@ import {tokenInfo} from "@/lib/payments/tokenRegistry";
 import {idealAmountBase, pickDust} from "@/lib/payments/amountBase";
 import {buildEip681Uri} from "@/lib/payments/eip681";
 import {makeTryReserve} from "@/lib/payments/reservations";
+import {readChainTip} from "@/lib/payments/chainTip";
+import type {RpcOverrides} from "@/lib/models/ClinicSettings";
 
 export interface BuildCryptoRailInput {
   paymentId: string;
@@ -13,6 +15,7 @@ export interface BuildCryptoRailInput {
   fiatTotal: string;
   quotedRate: string; // fiat per token, already resolved (live, cached, or manual)
   receivingAddress: string;
+  rpcOverrides?: RpcOverrides; // the clinic's Settings-page RPC override, as the watcher reads it
 }
 
 /** Assembles one `Payment.crypto[]` entry end to end: converts the invoice's fiat total at the
@@ -25,6 +28,11 @@ export async function buildCryptoRail(input: BuildCryptoRailInput): Promise<Cryp
   const base = idealAmountBase(input.fiatTotal, input.quotedRate, info.decimals);
   const tryReserve = makeTryReserve(input.paymentId, input.chainKey, input.token, input.receivingAddress);
   const amountBase = await pickDust(base, tryReserve);
+  // The block this invoice is made at: no transfer in it or before can ever pay this rail (see
+  // `OpenRail.openedAtBlock`). Read AFTER the amount is reserved and BEFORE the invoice is saved,
+  // so a stale reading can only be lower than the true tip, never higher. `null` (node
+  // unreachable) leaves the invoice makeable; the watcher stamps the rail on its first tick.
+  const openedAtBlock = await readChainTip(input.chainKey, input.rpcOverrides);
 
   const eip681 = info.address
     ? buildEip681Uri({
@@ -50,5 +58,6 @@ export async function buildCryptoRail(input: BuildCryptoRailInput): Promise<Cryp
     amountBase,
     receivingAddress: input.receivingAddress,
     eip681,
+    openedAtBlock,
   };
 }

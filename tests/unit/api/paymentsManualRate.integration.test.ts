@@ -15,6 +15,12 @@ import {startEphemeralMongod, stopEphemeralMongod, type EphemeralMongod} from ".
  * port or manual coordination between sibling suites is needed).
  */
 vi.mock("@/auth", () => ({auth: vi.fn()}));
+// Invoice creation now reads the chain's block number (a rail's `openedAtBlock`); a stand-in keeps
+// this suite off the network.
+vi.mock("@/lib/paymentChainRead", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/paymentChainRead")>()),
+  paymentPublicClient: () => ({getBlockNumber: async () => 5000n}),
+}));
 
 import {auth} from "@/auth";
 import {connectToDatabase} from "@/lib/db";

@@ -25,7 +25,7 @@ import {paymentPublicClient} from "@/lib/paymentChainRead";
 import {connectToDatabase} from "@/lib/db";
 import {runPaymentWatcherOnce} from "@/lib/payments/watcher";
 import {buildCryptoRail} from "@/lib/payments/buildRail";
-import {markPaymentPaidManually} from "@/lib/payments/markPaid";
+import {markPaymentPaidFromChain, markPaymentPaidManually} from "@/lib/payments/markPaid";
 import {Payment, type CryptoRail, type PaymentDoc} from "@/lib/models/Payment";
 import {PaymentChainCursor} from "@/lib/models/PaymentChainCursor";
 import {AmountReservation} from "@/lib/models/AmountReservation";
@@ -181,5 +181,95 @@ describe("an invoice is paid only by a transfer made after the invoice was open"
     chain.setTip(1002n);
     await runPaymentWatcherOnce();
     expect((await statusOf(a.paymentId)).status).toBe("paid");
+  });
+
+  it("a node that could not be reached when the invoice was made: the invoice is made, the first tick stamps it, only a later block pays it", async () => {
+    const chain = fakeChain(1000n);
+    const a = await makeInvoice("INV-A4");
+    const amount = a.crypto[0]!.amountBase;
+    await markPaymentPaidManually(a.paymentId, "paid in cash");
+    chain.putTx(1002n, {to: RECEIVING, from: SENDER, value: BigInt(amount), hash: "0xtxBeforeStamp"});
+    chain.putTx(1008n, {to: RECEIVING, from: SENDER, value: BigInt(amount), hash: "0xtxAfterStamp"});
+
+    vi.mocked(paymentPublicClient).mockReturnValueOnce({
+      getBlockNumber: async () => {
+        throw new Error("connect ECONNREFUSED");
+      },
+    } as never);
+    const b = await makeInvoice("INV-B4");
+    expect(b.crypto[0]!.amountBase).toBe(amount);
+    expect(b.crypto[0]!.openedAtBlock).toBeNull();
+    expect((await statusOf(b.paymentId)).crypto[0]!.openedAtBlock).toBeNull(); // stored, not dropped
+
+    await PaymentChainCursor.create({_id: "roax", blockNumber: 1001});
+    chain.setTip(1006n);
+    await runPaymentWatcherOnce(); // stamps the rail with 1006; block 1002 is older
+    const stamped = await statusOf(b.paymentId);
+    expect(stamped.status).toBe("pending");
+    expect(stamped.crypto[0]!.openedAtBlock).toBe(1006);
+
+    chain.setTip(1010n);
+    await runPaymentWatcherOnce(); // block 1008 is later than the stamp
+    const paid = await statusOf(b.paymentId);
+    expect(paid.status).toBe("paid");
+    expect(paid.paidWith?.txHash).toBe("0xtxAfterStamp");
+  });
+
+  it("an invoice made before the rule shipped (no mark) keeps matching as before, and is never stamped", async () => {
+    const chain = fakeChain(1000n);
+    const a = await makeInvoice("INV-A5");
+    const amount = a.crypto[0]!.amountBase;
+    await Payment.collection.updateOne({paymentId: a.paymentId}, {$unset: {"crypto.0.openedAtBlock": ""}});
+    chain.putTx(900n, {to: RECEIVING, from: SENDER, value: BigInt(amount), hash: "0xtxOld"});
+    await PaymentChainCursor.create({_id: "roax", blockNumber: 899});
+    chain.setTip(1000n);
+    await runPaymentWatcherOnce();
+    const doc = await statusOf(a.paymentId);
+    expect(doc.status).toBe("paid");
+    expect(doc.crypto[0]!.openedAtBlock).toBeUndefined();
+  });
+
+  it("one transfer never pays two invoices: the database refuses the second use of its identity", async () => {
+    const mk = (n: string) =>
+      Payment.create({
+        invoiceNumber: n,
+        lineItems: [{description: "x", qty: 1, unitAmount: "1.00", amount: "1.00"}],
+        currency: "SGD",
+        subtotal: "1.00",
+        total: "1.00",
+        status: "pending",
+      });
+    const p1 = await mk("INV-D1");
+    const p2 = await mk("INV-D2");
+    const paidWith = (txHash: string, key: string) => ({
+      chainKey: "roax" as const,
+      token: "PLASMA" as const,
+      txHash,
+      from: SENDER,
+      amountBase: "1",
+      blockNumber: 1,
+      confirmedAt: new Date(),
+      transferKey: key,
+    });
+    expect(await markPaymentPaidFromChain(p1.paymentId, paidWith("0xsame", "0xsame:native"))).not.toBeNull();
+    expect(await markPaymentPaidFromChain(p2.paymentId, paidWith("0xsame", "0xsame:native"))).toBeNull();
+    expect((await statusOf(p2.paymentId)).status).toBe("pending");
+    // a second log of the same transaction is another transfer
+    expect(await markPaymentPaidFromChain(p2.paymentId, paidWith("0xsame", "0xsame:3"))).not.toBeNull();
+  });
+
+  it("payments settled before the index existed (no transferKey) never collide with it", async () => {
+    const mk = (n: string) =>
+      Payment.collection.insertOne({
+        paymentId: n,
+        invoiceNumber: n,
+        status: "paid",
+        paidWith: {chainKey: "roax", token: "PLASMA", txHash: "0xold", from: SENDER, amountBase: "1", blockNumber: 1},
+        receiptToken: n,
+        viewToken: n,
+      });
+    await mk("legacy-1");
+    await mk("legacy-2");
+    expect(await Payment.countDocuments({"paidWith.txHash": "0xold"})).toBe(2);
   });
 });

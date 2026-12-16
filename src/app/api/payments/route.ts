@@ -80,6 +80,7 @@ export async function POST(request: Request) {
           fiatTotal: total,
           quotedRate: rail.rate,
           receivingAddress: rail.receivingAddress,
+          rpcOverrides: settings.rpcOverrides,
         }),
       );
     }

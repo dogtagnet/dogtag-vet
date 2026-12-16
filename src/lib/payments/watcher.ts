@@ -9,7 +9,7 @@ import {getServerEnv} from "@/lib/env";
 import {paymentPublicClient} from "@/lib/paymentChainRead";
 import {erc20Abi} from "@/lib/abi";
 import {ALL_CHAIN_KEYS} from "@/lib/payments/tokenRegistry";
-import {matchTransfers, type ObservedTransfer, type OpenRail} from "@/lib/payments/match";
+import {matchTransfers, transferKey, type ObservedTransfer, type OpenRail} from "@/lib/payments/match";
 import {markPaymentPaidFromChain, sweepExpiredPayments} from "@/lib/payments/markPaid";
 import {sendPaymentPaidEmails} from "@/lib/payments/emails";
 import type {PaymentChainKey} from "@/lib/chains";
@@ -101,6 +101,7 @@ export async function scanErc20Transfers(
       blockNumber: Number(log.blockNumber),
       txHash: log.transactionHash!,
       from: (args.from ?? "").toString(),
+      logIndex: log.logIndex === null || log.logIndex === undefined ? undefined : Number(log.logIndex),
     };
   });
 }
@@ -109,6 +110,23 @@ async function scanChain(chainKey: PaymentChainKey, rails: OpenRail[], rpcOverri
   const client = paymentPublicClient(chainKey, rpcOverrides);
   const latest = await client.getBlockNumber();
   const confirmations = requiredConfirmations(chainKey);
+
+  // A rail made while the node was unreachable (`openedAtBlock === null`) is stamped with this
+  // tick's tip: from now on only a transfer in a LATER block can pay it. A real payment made
+  // between the invoice and this tick is not matched (staff mark it paid by hand), the price of
+  // never letting an unmarked rail be paid by an older transfer. `$type: "null"` matches only an
+  // explicit null, never a rail made before the rule shipped (whose field is absent).
+  const unstamped = rails.filter((r) => r.openedAtBlock === null);
+  if (unstamped.length > 0) {
+    for (const rail of unstamped) {
+      await Payment.updateOne(
+        {paymentId: rail.paymentId, status: "pending"},
+        {$set: {"crypto.$[r].openedAtBlock": Number(latest)}},
+        {arrayFilters: [{"r.chainKey": chainKey, "r.openedAtBlock": {$type: "null"}}]},
+      );
+      rail.openedAtBlock = Number(latest);
+    }
+  }
 
   const cursorDoc = await PaymentChainCursor.findById(chainKey).lean<{blockNumber: number}>();
   // First-ever observation of this chain skips straight to the tip rather than scanning history -
@@ -150,6 +168,7 @@ async function scanChain(chainKey: PaymentChainKey, rails: OpenRail[], rpcOverri
       amountBase: match.transfer.amountBase,
       blockNumber: match.transfer.blockNumber,
       confirmedAt: new Date(),
+      transferKey: transferKey(match.transfer),
     });
     if (!updated) continue; // already settled by a concurrent path (manual mark-paid, another tick)
     const [settings, bookingSettings, clientDoc] = await Promise.all([
@@ -215,6 +234,7 @@ export async function runPaymentWatcherOnce(): Promise<void> {
       tokenAddress: c.tokenAddress,
       receivingAddress: c.receivingAddress,
       amountBase: c.amountBase,
+      openedAtBlock: c.openedAtBlock,
     })),
   );
 

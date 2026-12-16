@@ -30,6 +30,10 @@ export interface CryptoRail {
   amountBase: string; // integer string in token base units, includes unique dust suffix
   receivingAddress: string;
   eip681: string;
+  /** The chain's block number when the invoice was made; `null` when the node could not be reached
+   * then (the watcher stamps it on its first tick); absent on an invoice made before the rule
+   * shipped. See `OpenRail.openedAtBlock` in `src/lib/payments/match.ts`. */
+  openedAtBlock?: number | null;
 }
 
 export interface PaidWith {
@@ -40,6 +44,9 @@ export interface PaidWith {
   amountBase: string;
   blockNumber: number;
   confirmedAt: Date;
+  /** The paying transfer's identity (`transferKey` in `src/lib/payments/match.ts`). Absent on a
+   * payment settled before this field existed. */
+  transferKey?: string;
 }
 
 export interface EmailedRecord {
@@ -107,6 +114,7 @@ const cryptoRailSchema = new Schema<CryptoRail>(
     amountBase: {type: String, required: true},
     receivingAddress: {type: String, required: true},
     eip681: {type: String, required: true},
+    openedAtBlock: {type: Number, default: undefined},
   },
   {_id: false},
 );
@@ -120,6 +128,7 @@ const paidWithSchema = new Schema<PaidWith>(
     amountBase: {type: String, required: true},
     blockNumber: {type: Number, required: true},
     confirmedAt: {type: Date, required: true},
+    transferKey: String,
   },
   {_id: false},
 );
@@ -179,5 +188,13 @@ const paymentSchema = new Schema<PaymentDoc>(
 // and `amountBase.ts`'s `pickDust`), NOT by this index - a non-unique compound index here could
 // only ever catch a collision after the fact, too late to pick a different dust value.
 paymentSchema.index({"crypto.chainKey": 1, "crypto.token": 1, "crypto.receivingAddress": 1, "crypto.amountBase": 1});
+
+// One transfer pays one invoice, held by the database too. Partial, so it covers only the payments
+// that hold the new field: payments settled before it existed (and manual ones, which have no
+// `paidWith`) are untouched, and building the index needs no migration.
+paymentSchema.index(
+  {"paidWith.transferKey": 1},
+  {unique: true, partialFilterExpression: {"paidWith.transferKey": {$type: "string"}}},
+);
 
 export const Payment = getOrCreateModel<PaymentDoc>("Payment", paymentSchema);

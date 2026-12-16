@@ -14,13 +14,25 @@ import {releaseReservationsForPayment} from "@/lib/payments/reservations";
  * either, so a manually-settled invoice reporting neither is a conforming response.
  */
 export async function markPaymentPaidFromChain(paymentId: string, paidWith: PaidWith): Promise<PaymentDoc | null> {
-  const updated = await Payment.findOneAndUpdate(
-    {paymentId, status: "pending"},
-    {$set: {status: "paid", paidWith}},
-    {new: true},
-  ).lean<PaymentDoc>();
+  let updated: PaymentDoc | null;
+  try {
+    updated = await Payment.findOneAndUpdate(
+      {paymentId, status: "pending"},
+      {$set: {status: "paid", paidWith}},
+      {new: true},
+    ).lean<PaymentDoc>();
+  } catch (err) {
+    // The partial unique index on `paidWith.transferKey`: this transfer has already paid another
+    // invoice, and one transfer never pays two. The invoice stays pending.
+    if (isDuplicateKeyError(err)) return null;
+    throw err;
+  }
   if (updated) await releaseReservationsForPayment(paymentId);
   return updated;
+}
+
+function isDuplicateKeyError(err: unknown): boolean {
+  return typeof err === "object" && err !== null && "code" in err && (err as {code?: number}).code === 11000;
 }
 
 export async function markPaymentPaidManually(paymentId: string, note: string): Promise<PaymentDoc | null> {
