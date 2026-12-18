@@ -23,6 +23,9 @@ import {enforceRateLimit, errorBody, jsonWithHeaders} from "@/lib/publicApi";
  * store, same call, same response shape as before WP4.14.
  *
  * `revoked` and `superseded` both fold to 410, the same status `expired_or_reused` already uses -
+ * The `revoked` refusal carries `error.details.artifactType` (`"record"` or `"tag"`, the values of `ArtifactExportSession.artifactType`) so the phone
+ * can say what was revoked; the detail names a kind only, never a dog, an owner or a record's content.
+ *
  * from the scanning phone's perspective all three mean "this code will never produce data now, get
  * a new one from the clinic", even though the `code` field (and therefore the copy shown) differs.
  */
@@ -59,7 +62,7 @@ export async function GET(request: Request, {params}: {params: Promise<{token: s
           });
         case "revoked":
           return jsonWithHeaders(
-            errorBody("revoked", "This record has been revoked and its data can no longer be shared this way."),
+            errorBody("revoked", "This record has been revoked and its data can no longer be shared this way.", {artifactType: "record"}),
             {status: 410, headers: rateLimit.headers},
           );
         case "internal_error":
@@ -88,7 +91,7 @@ export async function GET(request: Request, {params}: {params: Promise<{token: s
         });
       case "revoked":
         return jsonWithHeaders(
-          errorBody("revoked", "This tag has been revoked and its data can no longer be shared this way."),
+          errorBody("revoked", "This tag has been revoked and its data can no longer be shared this way.", {artifactType: "tag"}),
           {status: 410, headers: rateLimit.headers},
         );
       case "superseded":
