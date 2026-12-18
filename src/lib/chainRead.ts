@@ -13,6 +13,7 @@ import {
 } from "viem";
 import {roax} from "@/lib/chains";
 import {getServerEnv} from "@/lib/env";
+import {verifyRightKey} from "@/lib/verifyRightKey";
 import {vetIssuerAbi, vetIssuerFactoryAbi, entityRegistryAbi, dogTagSBTConsentAbi, verificationRegistryConsentAbi, delegationRegistryAbi} from "@/lib/abi";
 
 /**
@@ -220,8 +221,9 @@ export async function readEntityKindsIfConfigured(
   return readEntityKinds(entityRegistryAddress as Address, account);
 }
 
-/** `EntityRegistry.canVerify(purpose, relayer)` - `purpose` is hashed the same way `purposeToBytes32`
- * hashes it everywhere else in this repo (never re-derived ad hoc at a call site). */
+/** `EntityRegistry.canVerify(purpose, relayer)` - `purpose` is keyed by `verifyRightKey` (keccak256
+ * reduced into the proof's field, because the chain compares with the purpose a proof carries),
+ * NOT by `purposeToBytes32`. */
 export async function readCanVerify(
   entityRegistryAddress: Address,
   purpose: string,
@@ -231,7 +233,7 @@ export async function readCanVerify(
     address: entityRegistryAddress,
     abi: entityRegistryAbi,
     functionName: "canVerify",
-    args: [purposeToBytes32(purpose), relayer],
+    args: [verifyRightKey(purpose), relayer],
   })) as boolean;
 }
 
@@ -420,9 +422,10 @@ export async function readDelegationLeaves(delegationRegistryAddress: Address, d
  * *parameter*, never a fixed list of values) - so this repo defines its own, deriving each bytes32
  * constant the same way `RECORD_TYPE_PROFILE` etc. are documented to be derived
  * (`specs/issuer-attestation.md`: "the keccak256-derived constant ... never a free string"):
- * `keccak256(utf8Bytes(name))`. Both the vet's own read (`readCanVerify`) and its own writes
- * (`revokeTag`/`reactivateTag` reason codes) go through this single function so every caller
- * derives the identical bytes32 for the identical name.
+ * `keccak256(utf8Bytes(name))`. Reason codes (`revokeTag`/`reactivateTag`) are meant to go through
+ * this single function so every caller derives the identical bytes32 for the identical name. The
+ * right to verify is the one exception: it is keyed by `verifyRightKey` (reduced into the proof's
+ * field), never by this function.
  */
 export function purposeToBytes32(name: string): `0x${string}` {
   return keccak256(toBytes(name));

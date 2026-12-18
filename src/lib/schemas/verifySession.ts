@@ -2,7 +2,7 @@ import {z} from "zod";
 import {hexAddress, hex32, hex16Salt} from "@/lib/schemas/common";
 
 export const startVerifySessionSchema = z.object({
-  purpose: z.string().min(1),
+  purpose: z.string().trim().min(1),
   recordType: z.string().min(1),
   relayerAddress: hexAddress,
   appointmentId: z.string().optional(),

@@ -32,9 +32,9 @@ describe("readCanVerify", () => {
   it("asks the chain with the reduced key, not the whole keccak256", async () => {
     await readCanVerify(REGISTRY, "boarding", RELAYER);
     expect(reads).toHaveLength(1);
-    expect(reads[0].functionName).toBe("canVerify");
-    expect(reads[0].args).toEqual([verifyRightKey("boarding"), RELAYER]);
-    expect(reads[0].args[0]).not.toBe(purposeToBytes32("boarding"));
+    expect(reads[0]?.functionName).toBe("canVerify");
+    expect(reads[0]?.args).toEqual([verifyRightKey("boarding"), RELAYER]);
+    expect(reads[0]?.args[0]).not.toBe(purposeToBytes32("boarding"));
   });
 
   it("keeps purposeToBytes32 as the whole keccak256 for every other caller", () => {
