@@ -144,6 +144,27 @@ describe("GET /e/:token dispatch - the tag path stays byte-identical", () => {
   });
 });
 
+describe("GET /e/:token revoked refusal says what the code was for (error.details.artifactType)", () => {
+  it("a revoked Dog Tag's code answers revoked with details.artifactType 'tag'", async () => {
+    await seedTagPetAndArtifact("pet-tag-revoked");
+    await Pet.updateOne({petId: "pet-tag-revoked"}, {$set: {"dogTag.status": "revoked"}});
+    const token = "d".repeat(32);
+    await ArtifactExportSession.create({token, petId: "pet-tag-revoked", root: TAG_ROOT, exp: Math.floor(Date.now() / 1000) + 600});
+    const res = await exportTokenGET(new Request(`https://vet.example.com/e/${token}`), tokenParams(token));
+    expect(res.status).toBe(410);
+    const body = await res.json();
+    expect(body.error.code).toBe("revoked");
+    expect(body.error.details).toEqual({artifactType: "tag"});
+  });
+
+  it("a code that is not revoked answers as before (a used code carries no artifactType)", async () => {
+    const token = "c".repeat(32);
+    const res = await exportTokenGET(new Request(`https://vet.example.com/e/${token}`), tokenParams(token));
+    expect(res.status).toBe(404);
+    expect((await res.json()).error.details).toBeUndefined();
+  });
+});
+
 describe("record export (plan section 11.2 V5)", () => {
   async function seedActiveRecord(petId: string, recordId?: string): Promise<RecordArtifactDoc> {
     await Pet.create({
@@ -292,6 +313,7 @@ describe("record export (plan section 11.2 V5)", () => {
     expect(res.status).toBe(410);
     const body = await res.json();
     expect(body.error.code).toBe("revoked");
+    expect(body.error.details).toEqual({artifactType: "record"});
   });
 
   it("a REAL concurrent race: exactly one of two simultaneous resolves gets the payload (mongoRecordExportStore.tryConsume's atomic findOneAndUpdate)", async () => {
