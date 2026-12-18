@@ -283,6 +283,11 @@ Recomputing the full 16-leaf delegation tree on every add/revoke costs roughly 1
 The same upgrade that adds `addSecondaryOwner`/`revokeSecondaryOwner` also adds `VetIssuer.relayVerification`, letting the clinic's OWN clone (rather than a raw staff wallet) act as the relayer for a primary owner's consent proof.
 Off by default (`ClinicSettings.consentRelayerViaCloneEnabled`, owner-editable in Settings) and PENDING the DogTag admin separately whitelisting each clinic's clone for `canVerify` - turning it on before that grant exists is refused cleanly by the existing `POST /api/verify/start` preflight (which checks `canVerify` under the purpose's keccak256 reduced modulo the proof field size, `verifyRightKey`, the number a proof can carry), never a silently-always-reverting control.
 
+**Consent preflight asks the issuing clone.**
+`POST /v1/verify/consent` reads the Dog Tag's root and asks the clone that ISSUED it (found with the issuer factory's `rootIssuer`, as the verification contract does, in `src/lib/rootValidity.ts`) whether the root is valid, not this clinic's own clone.
+So a Dog Tag issued by another clinic can be verified here; `tag_not_active` means the issuing clone revoked the root or the root has no issuer, and an unreadable chain stays `chain_unreadable` (503).
+The route therefore needs `VET_ISSUER_FACTORY_ADDRESS`, like the records route.
+
 **Vendored specs are master-sourced again as of WP4.17 phase B** (`protocol/PROVENANCE.md` has the full accounting): `feature/wp4.15-multi-owner` merged into `dogtag-protocol` `main` and then into this repo's own `main`, so `specs/qr-formats.md`, `specs/vet-public-api.yaml`, `specs/events.md`, and both `VetIssuer`/`DelegationRegistry` ABIs now mirror `dogtag-protocol` `main` like every other vendored file, rather than a still-unmerged branch.
 See the "Protocol sync" section above for a caveat this re-vendor opened and then closed in the same wave (`contracts/exports/`/`contracts/flattened/` briefly needed `make abis events flatten` run in `dogtag-protocol`; already done).
 

@@ -4,7 +4,8 @@ import {VerifySession, type VerifySessionDoc} from "@/lib/models/VerifySession";
 import {getClinicSettings} from "@/lib/models/ClinicSettings";
 import {submitVerifyConsentSchema} from "@/lib/schemas/verifySession";
 import {requireEnv} from "@/lib/env";
-import {readIsValidRoot, readNullifierConsumed, readProfileRoot} from "@/lib/chainRead";
+import {readNullifierConsumed, readProfileRoot} from "@/lib/chainRead";
+import {readRootValidInIssuingClone} from "@/lib/rootValidity";
 import {enforceRateLimit, errorBody, jsonWithHeaders, readJsonBody} from "@/lib/publicApi";
 
 /** pubSignals is pinned `[dogTagId, purpose, relayer, nullifier, R, recordType, deadline]`
@@ -120,9 +121,11 @@ export async function POST(request: Request) {
 
   let verificationRegistryAddress: `0x${string}`;
   let sbtAddress: `0x${string}`;
+  let factoryAddress: `0x${string}`;
   try {
     verificationRegistryAddress = requireEnv("VERIFICATION_REGISTRY_ADDRESS") as `0x${string}`;
     sbtAddress = requireEnv("DOGTAG_SBT_ADDRESS") as `0x${string}`;
+    factoryAddress = requireEnv("VET_ISSUER_FACTORY_ADDRESS") as `0x${string}`;
   } catch {
     return jsonWithHeaders(errorBody("not_configured", "Protocol addresses are not configured."), {
       status: 500,
@@ -145,7 +148,8 @@ export async function POST(request: Request) {
     const nullifierHex = `0x${BigInt(proof.pubSignals[PUB.nullifier]!).toString(16).padStart(64, "0")}`;
     alreadyConsumed = await readNullifierConsumed(verificationRegistryAddress, nullifierHex);
     root = await readProfileRoot(sbtAddress, proof.pubSignals[PUB.dogTagId]!);
-    tagActive = await readIsValidRoot(settings.cloneAddress as `0x${string}`, root);
+    // The clone that ISSUED the root answers, not this clinic's own (a Dog Tag of another clinic is never in it); no issuer means not active.
+    tagActive = await readRootValidInIssuingClone(factoryAddress, root);
   } catch {
     return jsonWithHeaders(errorBody("chain_unreadable", "Could not reach the chain to verify this proof."), {
       status: 503,
