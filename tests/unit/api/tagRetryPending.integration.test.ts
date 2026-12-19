@@ -114,6 +114,37 @@ describe("retry of a session in error", () => {
     expect(s.root).toBeUndefined();
   });
 
+  it("the first transaction is mined BETWEEN the two reads and anchored the root: the session becomes bound, no fresh token", async () => {
+    const id = await arrange({root: ROOT, txHash: TX});
+    vi.mocked(chainRead.readTxReceiptStatus).mockResolvedValueOnce("pending").mockResolvedValue("success");
+    vi.mocked(chainRead.readProfileRoot).mockResolvedValueOnce(`0x${"00".repeat(32)}`).mockResolvedValue(ROOT);
+    vi.mocked(chainRead.readIsValidRoot).mockResolvedValueOnce(false).mockResolvedValue(true);
+    vi.mocked(chainRead.readTxPoolStatus).mockResolvedValue("mined");
+    const res = await retry(id);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({status: "bound", root: ROOT});
+    expect((await MintSession.findOne({sessionId: id}).lean())!.status).toBe("bound");
+    expect(await BindToken.countDocuments({sessionId: id})).toBe(0);
+  });
+
+  it("mined between the two reads and the second reconcile cannot read the chain: 503, session untouched", async () => {
+    const id = await arrange({root: ROOT, txHash: TX});
+    vi.mocked(chainRead.readTxReceiptStatus).mockResolvedValueOnce("pending").mockRejectedValue(new Error("rpc down"));
+    vi.mocked(chainRead.readTxPoolStatus).mockResolvedValue("mined");
+    const res = await retry(id);
+    expect(res.status).toBe(503);
+    await untouched(id);
+  });
+
+  it("mined, did not revert and did not anchor this root: a fresh token", async () => {
+    const id = await arrange({root: ROOT, txHash: TX});
+    vi.mocked(chainRead.readTxReceiptStatus).mockResolvedValueOnce("pending").mockResolvedValue("success");
+    vi.mocked(chainRead.readTxPoolStatus).mockResolvedValue("mined");
+    const res = await retry(id);
+    expect(res.status).toBe(200);
+    expect((await res.json()).token).toBeDefined();
+  });
+
   it("no transaction hash was ever recorded: a fresh token, as before", async () => {
     const id = await arrange({root: ROOT});
     const res = await retry(id);
