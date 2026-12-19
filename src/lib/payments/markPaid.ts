@@ -60,10 +60,14 @@ export async function cancelPayment(paymentId: string): Promise<PaymentDoc | nul
  * payment with no `dueAt` never expires on its own - it stays `pending` until staff cancels or
  * marks it paid. */
 export async function sweepExpiredPayments(now: number): Promise<number> {
-  const expired = await Payment.find({status: "pending", dueAt: {$lt: now}}).select("paymentId").lean<PaymentDoc[]>();
-  for (const payment of expired) {
-    await Payment.updateOne({paymentId: payment.paymentId}, {$set: {status: "expired"}});
+  const overdue = await Payment.find({status: "pending", dueAt: {$lt: now}}).select("paymentId").lean<PaymentDoc[]>();
+  let expired = 0;
+  for (const payment of overdue) {
+    // Still `pending` at the write, like every sibling writer: a payment marked paid or cancelled since the read above stays as it is.
+    const result = await Payment.updateOne({paymentId: payment.paymentId, status: "pending"}, {$set: {status: "expired"}});
+    if (result.modifiedCount === 0) continue;
     await releaseReservationsForPayment(payment.paymentId);
+    expired++;
   }
-  return expired.length;
+  return expired;
 }
