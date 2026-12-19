@@ -62,15 +62,36 @@ export async function POST(request: Request, {params}: {params: Promise<{session
     }
     if (sbtAddress && settings.cloneAddress) {
       const cloneAddress = settings.cloneAddress as `0x${string}`;
-      const outcome = await reconcileAnchoredSession(session, cloneAddress, mongoReconcileDeps(sbtAddress, cloneAddress));
-      if (outcome.reconciled) {
-        return NextResponse.json({sessionId, status: "bound", dogTagId: outcome.dogTagIdDec, root: outcome.root});
-      }
-      if (!outcome.reconciled && outcome.reason === "chain-read-failed") {
-        // Nothing is known about the first try: a fresh token would ask the owner for a SECOND root that the chain may never take.
-        return NextResponse.json({error: {code: "chain_unreachable", message: CHAIN_UNREADABLE_MESSAGE}}, {status: 503});
-      }
-      if (!outcome.reconciled && outcome.reason === "not-anchored" && session.txHash) {
+      const deps = mongoReconcileDeps(sbtAddress, cloneAddress);
+      // Two passes at most: the second only when the node says the first transaction was MINED after the first reconcile read (the window between the
+      // two reads), in which case the chain may hold the first root since a moment ago and the reconcile must be asked once more.
+      for (let pass = 0; pass < 2; pass++) {
+        const outcome = await reconcileAnchoredSession(session, cloneAddress, deps);
+        if (outcome.reconciled) {
+          return NextResponse.json({sessionId, status: "bound", dogTagId: outcome.dogTagIdDec, root: outcome.root});
+        }
+        if (outcome.reason === "reverted") {
+          // Same reasoning as the confirm route: a confirmed revert means the root was never
+          // anchored, so this session can go straight back to `ready` (retry `issueTag` with the
+          // SAME token-free session) instead of this route's own "arm a fresh bind token" path below
+          // - which would needlessly discard an already-bound profile tree and make the owner redo
+          // the QR ceremony for no reason.
+          return NextResponse.json({
+            sessionId,
+            status: "ready",
+            dogTagId: session.dogTagIdDec,
+            root: session.root,
+            lastIssueError: ISSUE_TX_REVERTED_MESSAGE,
+            // Same as confirm's own reverted branch (2026-09-25 fix round 2) - the failed tx kept for
+            // the record next to the "Transaction failed" banner.
+            lastFailedTxHash: session.txHash,
+          });
+        }
+        if (outcome.reason === "chain-read-failed") {
+          // Nothing is known about the first try: a fresh token would ask the owner for a SECOND root that the chain may never take.
+          return NextResponse.json({error: {code: "chain_unreachable", message: CHAIN_UNREADABLE_MESSAGE}}, {status: 503});
+        }
+        if (outcome.reason !== "not-anchored" || !session.txHash) break;
         let pool: "pending" | "mined" | "unknown";
         try {
           pool = await readTxPoolStatus(session.txHash as `0x${string}`);
@@ -81,23 +102,8 @@ export async function POST(request: Request, {params}: {params: Promise<{session
           // The first transaction may still land; once it does the chain holds the FIRST root for ever. The session stays as it is.
           return NextResponse.json({error: {code: "issue_pending", message: "The first try is still on its way. Check again in a moment."}}, {status: 409});
         }
-      }
-      if (!outcome.reconciled && outcome.reason === "reverted") {
-        // Same reasoning as the confirm route: a confirmed revert means the root was never
-        // anchored, so this session can go straight back to `ready` (retry `issueTag` with the
-        // SAME token-free session) instead of this route's own "arm a fresh bind token" path below
-        // - which would needlessly discard an already-bound profile tree and make the owner redo
-        // the QR ceremony for no reason.
-        return NextResponse.json({
-          sessionId,
-          status: "ready",
-          dogTagId: session.dogTagIdDec,
-          root: session.root,
-          lastIssueError: ISSUE_TX_REVERTED_MESSAGE,
-          // Same as confirm's own reverted branch (2026-09-25 fix round 2) - the failed tx kept for
-          // the record next to the "Transaction failed" banner.
-          lastFailedTxHash: session.txHash,
-        });
+        // "unknown": dropped or never broadcast, it can never land: a fresh token. "mined": ask again once (the loop), the receipt exists now.
+        if (pool === "unknown" || pass === 1) break;
       }
     }
   }
