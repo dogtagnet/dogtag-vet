@@ -284,6 +284,11 @@ Recomputing the full 16-leaf delegation tree on every add/revoke costs roughly 1
 The same upgrade that adds `addSecondaryOwner`/`revokeSecondaryOwner` also adds `VetIssuer.relayVerification`, letting the clinic's OWN clone (rather than a raw staff wallet) act as the relayer for a primary owner's consent proof.
 Off by default (`ClinicSettings.consentRelayerViaCloneEnabled`, owner-editable in Settings) and PENDING the DogTag admin separately whitelisting each clinic's clone for `canVerify` - turning it on before that grant exists is refused cleanly by the existing `POST /api/verify/start` preflight (which checks `canVerify` under the purpose's keccak256 reduced modulo the proof field size, `verifyRightKey`, the number a proof can carry), never a silently-always-reverting control.
 
+**Retry of a failed issuance never asks for a second root while the first may land.**
+`POST /api/tags/issue/:sessionId/retry` gives a fresh token only when the first `issueTag` try cannot land any more or never left (no root, no transaction hash, or a node that does not know the transaction); a confirmed revert or an anchored root become `ready` or `bound` as before.
+A chain that cannot be read answers 503 `chain_unreachable`, and a first transaction that the node still knows without a block answers 409 `issue_pending` ("The first try is still on its way. Check again in a moment."); both leave the session exactly as it was and the wizard keeps the retry button.
+A first transaction that lands later reaches `bound` through the confirm route, which tolerates a session in `error` and runs the same reconcile; staff press Retry (or confirm) again, nothing else.
+
 **Consent preflight asks the issuing clone.**
 `POST /v1/verify/consent` reads the Dog Tag's root and asks the clone that ISSUED it (found with the issuer factory's `rootIssuer`, as the verification contract does, in `src/lib/rootValidity.ts`) whether the root is valid, not this clinic's own clone.
 So a Dog Tag issued by another clinic can be verified here; `tag_not_active` means the issuing clone revoked the root or the root has no issuer, and an unreadable chain stays `chain_unreadable` (503).

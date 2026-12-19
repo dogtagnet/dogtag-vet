@@ -6,10 +6,12 @@ import {getClinicSettings} from "@/lib/models/ClinicSettings";
 import {badRequest, notFound, requireVetSession} from "@/lib/staffApi";
 import {preflightIssuance} from "@/lib/mint/preflight";
 import {ISSUE_TX_REVERTED_MESSAGE, mongoReconcileDeps, reconcileAnchoredSession} from "@/lib/mint/reconcile";
+import {readTxPoolStatus} from "@/lib/chainRead";
 import {getServerEnv, requireEnv} from "@/lib/env";
 import {hexAddress} from "@/lib/schemas/common";
 
 const TOKEN_TTL_SECS = 600;
+const CHAIN_UNREADABLE_MESSAGE = "Could not reach the chain to check the first try. Try again in a moment.";
 
 /**
  * `POST /api/tags/issue/:sessionId/retry` - wp4-vet.md issuance step 7: re-arms a failed session
@@ -29,6 +31,10 @@ const TOKEN_TTL_SECS = 600;
  * `reconcileAnchoredSession`, the same check the worker's boot recovery and the confirm route
  * use - and short-circuit straight to `bound` if so, rather than manufacturing a retry that can
  * never succeed.
+ *
+ * A fresh token is given ONLY when the first try cannot land any more or never left: a chain that cannot be read (503 `chain_unreachable`) and a
+ * first transaction that the node still knows without a block (409 `issue_pending`) are refused and leave the session as it was; the confirm route
+ * (which tolerates a session in `error`) brings it to `bound` when the first transaction lands.
  */
 export async function POST(request: Request, {params}: {params: Promise<{sessionId: string}>}) {
   const {response} = await requireVetSession();
@@ -59,6 +65,22 @@ export async function POST(request: Request, {params}: {params: Promise<{session
       const outcome = await reconcileAnchoredSession(session, cloneAddress, mongoReconcileDeps(sbtAddress, cloneAddress));
       if (outcome.reconciled) {
         return NextResponse.json({sessionId, status: "bound", dogTagId: outcome.dogTagIdDec, root: outcome.root});
+      }
+      if (!outcome.reconciled && outcome.reason === "chain-read-failed") {
+        // Nothing is known about the first try: a fresh token would ask the owner for a SECOND root that the chain may never take.
+        return NextResponse.json({error: {code: "chain_unreachable", message: CHAIN_UNREADABLE_MESSAGE}}, {status: 503});
+      }
+      if (!outcome.reconciled && outcome.reason === "not-anchored" && session.txHash) {
+        let pool: "pending" | "mined" | "unknown";
+        try {
+          pool = await readTxPoolStatus(session.txHash as `0x${string}`);
+        } catch {
+          return NextResponse.json({error: {code: "chain_unreachable", message: CHAIN_UNREADABLE_MESSAGE}}, {status: 503});
+        }
+        if (pool === "pending") {
+          // The first transaction may still land; once it does the chain holds the FIRST root for ever. The session stays as it is.
+          return NextResponse.json({error: {code: "issue_pending", message: "The first try is still on its way. Check again in a moment."}}, {status: 409});
+        }
       }
       if (!outcome.reconciled && outcome.reason === "reverted") {
         // Same reasoning as the confirm route: a confirmed revert means the root was never

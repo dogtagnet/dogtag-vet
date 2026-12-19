@@ -7,6 +7,7 @@ import {
   http,
   keccak256,
   toBytes,
+  TransactionNotFoundError,
   TransactionReceiptNotFoundError,
   type Address,
   type Hex,
@@ -314,6 +315,21 @@ export async function readTxReceiptStatus(txHash: Hex): Promise<"success" | "rev
     return receipt.status === "reverted" ? "reverted" : "success";
   } catch (err) {
     if (err instanceof TransactionReceiptNotFoundError) return "pending";
+    throw err;
+  }
+}
+
+/**
+ * Whether the node still KNOWS a transaction that has no receipt: `"pending"` (known, not in a block: it may still land),
+ * `"mined"` (known, in a block) or `"unknown"` (dropped or never broadcast: `getTransaction` throws `TransactionNotFoundError`).
+ * Any other failure (a transport error) propagates, fail-closed like every read here.
+ */
+export async function readTxPoolStatus(txHash: Hex): Promise<"pending" | "mined" | "unknown"> {
+  try {
+    const tx = await roaxPublicClient().getTransaction({hash: txHash});
+    return tx.blockNumber === null || tx.blockNumber === undefined ? "pending" : "mined";
+  } catch (err) {
+    if (err instanceof TransactionNotFoundError) return "unknown";
     throw err;
   }
 }

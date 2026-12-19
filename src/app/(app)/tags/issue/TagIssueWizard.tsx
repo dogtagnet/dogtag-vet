@@ -479,7 +479,10 @@ export function TagIssueWizard() {
     });
     const body = await res.json();
     if (!res.ok) {
-      snackbar.show(body?.error?.message ?? "Retry failed", "danger");
+      // `issue_pending` (the first transaction may still land) and `chain_unreachable` are not failures of the session: it is left as it was and
+      // the retry stays offered, so the words are shown as a notice.
+      const notice = body?.error?.code === "issue_pending" || body?.error?.code === "chain_unreachable";
+      snackbar.show(body?.error?.message ?? "Retry failed", notice ? "info" : "danger");
       return;
     }
     if (body.status === "bound") {
